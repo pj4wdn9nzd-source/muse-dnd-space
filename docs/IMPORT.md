@@ -2,6 +2,8 @@
 
 Step by step: take this code, turn it into a working Muse Space of your own, supply your own rules document, and make your own character. No step requires the original campaign, its database, or its author.
 
+You do not have to do any of this by hand. `docs/TALK_TO_YOUR_MUSE.md` gives you plain words to copy and paste to your own Muse for every step below, and most people should start there. This document is the technical version, for anyone who wants the file names and the detail underneath.
+
 ## What you need
 
 - A Muse account that can create Spaces.

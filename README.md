@@ -2,7 +2,7 @@
 
 A complete, importable Muse Space that runs a long, persistent Dungeons and Dragons campaign with Muse as the Dungeon Master. It has persistent characters, a Chronicle that resumes where play stopped, honest server side dice, a dynamic weather engine, a painted atlas with a live data layer, full Pack and purse transactions, a counting XP ledger, a rules reference built on SRD 5.2.1, and a memory system designed so the DM does not contradict itself over a long campaign.
 
-This repository contains the code and the story of how it was built. It contains no real campaign content. The original character, the original campaign's people, places, quests and story have all been removed. What ships here is the machinery, plus one small, clearly labelled example opening (an example town, example people, an example contract) so a fresh import runs end to end. Replace the example with your own campaign before you play, or delete it and start empty. See `docs/IMPORT.md`.
+This repository contains the code and the story of how it was built. It contains no real campaign content. The original character, the original campaign's people, places, quests and story have all been removed. What ships here is the machinery, plus one small, clearly labelled example opening (an example town, example people, an example contract) so a fresh import runs end to end. Replace the example with your own campaign before you play, or delete it and start empty. See `docs/IMPORT.md`. If you would rather not deal with code at all, start with `docs/TALK_TO_YOUR_MUSE.md`: it gives you plain words to copy and paste to your own Muse for every step, from building the Space to designing your world and making your character.
 
 ## Start here: the credit that matters most
 
@@ -60,6 +60,7 @@ This was the biggest single build day.
 - `server/`: the server actions (the DM turn engine, combat, weather, atlas, memory, narration, rules and monster search), the Drizzle schema, the memory system, the SRD index and the Open5e source list.
 - `drizzle/`: the SQL migrations, in order, that build the database from nothing.
 - `docs/ARCHITECTURE.md`: how it is structured, and how the pieces fit.
+- `docs/TALK_TO_YOUR_MUSE.md`: the plain words version. Copy and paste prompts for talking to your own Muse about every setup task, no code knowledge needed.
 - `docs/IMPORT.md`: step by step, taking this code into your own Muse and making it your own campaign.
 - `docs/CREDITS.md`: every credit and licence, in full.
 
