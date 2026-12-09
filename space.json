@@ -1,0 +1,9 @@
+{
+  "description": "A Dungeons and Dragons campaign space for solo and same-room group play, with persistent characters, quests, inventory, honest dice rolls and a story resume so play can continue across sessions.",
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "D&D",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "d-d-campaign"
+}

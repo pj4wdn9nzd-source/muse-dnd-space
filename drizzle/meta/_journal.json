@@ -1,0 +1,223 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796486241484,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796486241484,
+      "tag": "0002_create_campaign_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796486241484,
+      "tag": "0003_add_character_build_fields_and_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796489666760,
+      "tag": "0004_add_resolved_flag_to_dice_rolls",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796494563216,
+      "tag": "0005_add_structured_sheet_rolls",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796494563216,
+      "tag": "0006_add_scene_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796494563216,
+      "tag": "0007_add_scene_image_brief",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796495117337,
+      "tag": "0008_add_pending_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796496026712,
+      "tag": "0009_add_dynamic_chronicle_weather_and_sensory",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796496693014,
+      "tag": "0010_add_play_aids_resources_purse_conditions_combat",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796497325155,
+      "tag": "0011_add_scene_image_weather_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796517940507,
+      "tag": "0012_add_turn_budget_to_campaign_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796518565936,
+      "tag": "0013_add_reaction_prompts_to_campaign_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796546182294,
+      "tag": "0014_add_silver_and_copper_to_coin_purse",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796548692164,
+      "tag": "0015_add_world_map_knowledge_coordinates_and_travel_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796553218538,
+      "tag": "0016_add_atlas_plates_to_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796553680791,
+      "tag": "0017_fix_kerris_plate_coordinates",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796553834075,
+      "tag": "0018_fix_highlands_plate_coordinates",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796554582253,
+      "tag": "0019_reground_all_atlas_plate_markers",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796558143774,
+      "tag": "0020_add_world_events_rumour_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796567026182,
+      "tag": "0021_add_pending_journey_to_campaign_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796573743579,
+      "tag": "0022_add_dynamic_weather_season_and_lock",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796578187135,
+      "tag": "0023_add_feature_usage_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796579357866,
+      "tag": "0024_add_srd_rules_reference_to_campaign",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1796583885853,
+      "tag": "0025_link_dice_entries_to_rolls",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1796621736451,
+      "tag": "0026_memory_v2_promotion",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1796661379433,
+      "tag": "0027_add_xp_ledger_character_xp_totals_quest_xp_pricing_and_combat_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1796668172983,
+      "tag": "0028_add_bantering_oak_narration_to_chronicle_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1796734623033,
+      "tag": "0029_add_coras_core_discipline_classification_register_and_skim",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796738118093,
+      "tag": "0030_remove_duplicated_xp_ledger_lines",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1796748952083,
+      "tag": "0031_continuity_pack_npc_status_custody_commitments",
+      "breakpoints": true
+    }
+  ]
+}

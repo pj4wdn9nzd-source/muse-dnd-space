@@ -1,0 +1,10 @@
+node_modules/
+.bun-cache/
+dist/
+dist-cvm/
+.space-build/
+app.db
+blobs/
+audits/
+*.tsbuildinfo
+icon.webp

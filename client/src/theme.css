@@ -1,0 +1,549 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-display: "Cinzel", Georgia, serif;
+  --font-body: "Crimson Pro", Georgia, serif;
+}
+
+/* Runic Stone: the style the user chose is itself a dark carved stone
+   palette, so it is the palette in both colour schemes. Deep slate
+   stone surfaces with radial depth, gradient gold display lettering
+   (light gold down to antique bronze) for names and headings, gem
+   shaped spell slot pips with a soft glow, a weighty deep red health
+   bar with a gloss line, carved action tiles with a top highlight,
+   one filled danger treatment reserved for End Turn, and portrait
+   circles with a gold ring and a soft outer glow. Underneath the
+   themed display type, body text and controls run in a clean modern
+   sans (Manrope); long narration keeps Crimson Pro through the
+   .font-body class. One component language throughout: outer cards
+   are carved stone panels (Chronicle gets the heavier gold aura so
+   it stays dominant, and the World atlas cards carry the same Thin
+   Gold Frame as a border), inner panels are inset stone,
+   pills stay fully round, pop-out panels are stone sheets with a
+   gold top edge, and every touch target is at least 44px tall. */
+:root {
+  color-scheme: dark;
+  --bg: #0a0c10;
+  --surface: #161a21;
+  --surface2: #232a37;
+  --text: #f2ecdc;
+  --dim: #b7bfcc;
+  --border: #3d475c;
+  --accent: #d9a94f;
+  /* Text and icons on --accent backgrounds: near-black brown on the
+     gold accent, contrast well above 4.5:1. This palette is the
+     Runic Stone dark palette in both colour schemes (color-scheme:
+     dark above), so one value serves both. */
+  --on-accent: #1c1305;
+  --accent-text: #1c1305;
+  --gold: #d8b25c;
+  --gold-light: #f6d78b;
+  --gold-dark: #8a6224;
+  --danger: #991b1b;
+  --danger-bright: #dc2626;
+  --bone: #f2ecdc;
+  --font-ui: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius: 12px;
+  --shadow-card: 0 16px 40px rgb(0 0 0 / 0.65), 0 2px 10px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(246 215 139 / 0.14);
+  --shadow-button: 0 3px 10px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --shadow-pop: 0 14px 34px rgb(0 0 0 / 0.7), 0 0 22px rgb(216 178 92 / 0.10);
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.75rem;
+  }
+  body {
+    font-family: var(--font-ui);
+    background-color: var(--bg);
+    background-image: radial-gradient(1100px 700px at 50% -12%, #232c3d 0%, #12161e 52%, var(--bg) 100%);
+    /* No background-attachment: fixed here, deliberately. The page
+       does not scroll on the body: the shell scrolls it inside a
+       fixed, overflow:auto root, and on iOS a fixed background forces
+       a full repaint on every scroll frame. When the top card was
+       minimised, the page shrank by several hundred pixels in one
+       step and that repaint storm left the scroller unresponsive
+       until a pull-to-refresh rebuilt it. The gradient now paints
+       with the page and scrolls naturally with it. */
+    color: var(--text);
+  }
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+}
+
+/* Scroll anchoring opt-out for the page column and the Where you
+   left off card: when that card minimises or expands, the page
+   height changes by several hundred pixels in one step, and the
+   browser's scroll anchoring tries to hold the reading position
+   across the change inside the shell's fixed scroll container,
+   which on the user's phone left the pages unresponsive until a
+   pull-to-refresh (minimise was fixed first; expanding still
+   froze). With anchoring off for the column and the card, nothing
+   fights the height change. */
+.no-scroll-anchor {
+  overflow-anchor: none;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-body {
+  font-family: var(--font-body);
+}
+
+/* Gradient gold display lettering: light gold at the top of each
+   glyph running down to antique bronze, the metal lettering of the
+   approved sample. Used on names and headings only. */
+.runic-gold-text {
+  background: linear-gradient(180deg, #fbe8ae 0%, #eec96f 42%, #c9973f 74%, #a87c2e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Carved stone outer card: radial depth from a lit top centre down
+   into shadow, a hairline top highlight and a deep drop shadow. */
+.runic-card {
+  background: radial-gradient(130% 150% at 50% 0%, #252e3d 0%, #171c25 54%, #10141b 100%);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 rgb(246 215 139 / 0.12), inset 0 -14px 28px rgb(0 0 0 / 0.38), 0 10px 28px rgb(0 0 0 / 0.5);
+}
+
+/* Chronicle is the dominant surface: the same carved stone, with a
+   faint gold aura and the deepest shadow. Its border is the Thin Gold
+   Frame, an inline SVG drawn by ThinGoldFrame in App.tsx (set 4 of the
+   approved border mockups), not a CSS border. */
+.runic-card-chronicle {
+  background: radial-gradient(130% 150% at 50% 0%, #283244 0%, #181e29 52%, #10141b 100%);
+  box-shadow: inset 0 1px 0 rgb(246 215 139 / 0.2), inset 0 -18px 34px rgb(0 0 0 / 0.42), 0 16px 40px rgb(0 0 0 / 0.65), 0 0 26px rgb(216 178 92 / 0.10);
+}
+
+/* Header bands (Chronicle header, combat strip): a lit stone gradient
+   over the card, so headers read as carved lintels. */
+.runic-header {
+  background: linear-gradient(180deg, #2b3547 0%, #202836 58%, #1a212e 100%);
+  box-shadow: inset 0 1px 0 rgb(246 215 139 / 0.16), inset 0 -10px 20px rgb(0 0 0 / 0.3);
+}
+
+/* Inset inner panel: stone sunk into the card, darker at the edges. */
+.runic-panel {
+  background: linear-gradient(180deg, #262f40 0%, #202836 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), inset 0 -8px 16px rgb(0 0 0 / 0.3);
+}
+
+/* Pop-out sheets (turn menu, dice tray, character hub): carved stone
+   with a gold top edge and the pop shadow. */
+.runic-pop {
+  background: radial-gradient(130% 120% at 50% 0%, #252e3d 0%, #161b24 60%, #11151c 100%);
+  box-shadow: inset 0 1px 0 rgb(246 215 139 / 0.18), 0 -14px 34px rgb(0 0 0 / 0.65);
+}
+
+/* Primary buttons: filled gradient gold, dark text, a top highlight
+   and real weight. */
+.runic-btn-primary {
+  background: linear-gradient(180deg, #f0cd72 0%, #d9a94f 52%, #b4832f 100%);
+  color: #1c1305;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), inset 0 -3px 6px rgb(122 82 18 / 0.45), 0 4px 12px rgb(0 0 0 / 0.5);
+}
+.runic-btn-primary:disabled {
+  opacity: 0.55;
+}
+
+/* Ghost buttons: carved stone tiles with a top highlight, gold on
+   focus and hover. */
+.runic-btn-ghost {
+  background: linear-gradient(180deg, #2a3345 0%, #1e2634 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 -6px 12px rgb(0 0 0 / 0.3), 0 3px 8px rgb(0 0 0 / 0.4);
+}
+.runic-btn-ghost:hover {
+  border-color: var(--gold-dark);
+}
+
+/* Chips: small inset stone pills with a stone edge. */
+.runic-chip {
+  background: linear-gradient(180deg, #2b3547 0%, #222b3a 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+/* Inputs: stone sunk below the surface, gold ring on focus. */
+.runic-input {
+  background: #10141b;
+  box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.55), inset 0 -1px 0 rgb(255 255 255 / 0.05);
+}
+.runic-input:focus {
+  border-color: var(--gold-dark);
+  outline: 2px solid rgb(216 178 92 / 0.45);
+  outline-offset: 0;
+}
+
+/* Action tiles: carved depth, a top highlight and a sunk base. The
+   active tile adds the gold edge and a soft gold glow. Used for the
+   turn menu categories, the sheet badges, the dice and the hub
+   navigation, so the whole Space presses the same way. */
+.runic-tile {
+  background: linear-gradient(180deg, #2c3648 0%, #1f2836 62%, #1a222e 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.13), inset 0 -8px 14px rgb(0 0 0 / 0.35), 0 4px 10px rgb(0 0 0 / 0.42);
+}
+.runic-tile-active {
+  box-shadow: inset 0 1px 0 rgb(246 215 139 / 0.35), inset 0 -8px 14px rgb(0 0 0 / 0.35), 0 4px 10px rgb(0 0 0 / 0.42), 0 0 14px rgb(216 178 92 / 0.28);
+}
+
+/* The one filled danger treatment: End Turn. Deep red gradient, a
+   gloss highlight and a red weight underneath. Nothing else in the
+   Space is filled red. */
+.runic-danger {
+  background: linear-gradient(180deg, #d43a2e 0%, #a5221a 52%, #7e1a12 100%);
+  color: #fdf3e3;
+  border: 1px solid #e0654f;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 -3px 6px rgb(60 8 4 / 0.55), 0 5px 14px rgb(126 26 18 / 0.5);
+}
+.runic-danger:disabled {
+  opacity: 0.55;
+}
+
+/* The weighty health bar: a deep trough, and inside it a deep red
+   gradient fill with a gloss line along its top. */
+.runic-hp-track {
+  background: #07090d;
+  border: 1px solid #39445a;
+  box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.85), inset 0 -1px 0 rgb(255 255 255 / 0.05);
+}
+.runic-hp-fill {
+  background: linear-gradient(180deg, #f0705f 0%, #c93325 38%, #991f16 72%, #7e1a12 100%);
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.45), inset 0 -3px 5px rgb(60 8 4 / 0.5);
+  border-radius: 999px;
+}
+
+/* Gem shaped spell slot pips: a small rotated square with a gold
+   radial heart and a soft glow when the slot is still there, a dark
+   sunk stone when it is spent. The pip itself is decorative inside
+   its 44px touch target on the sheet; in status strips it sits at
+   13px beside its label. */
+.runic-pip {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  border-radius: 3px;
+}
+.runic-pip-on {
+  background: radial-gradient(circle at 35% 30%, #ffedb3 0%, #e9c46a 48%, #a87c2e 100%);
+  border: 1px solid #f6d78b;
+  box-shadow: 0 0 9px rgb(233 196 106 / 0.65), inset 0 1px 2px rgb(255 255 255 / 0.65);
+}
+.runic-pip-off {
+  background: #0d1016;
+  border: 1px solid #4b576e;
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.85);
+}
+.runic-pip-lg {
+  width: 19px;
+  height: 19px;
+  border-radius: 4px;
+}
+
+/* Portrait circles: a gold ring and a soft outer glow over the stone. */
+.runic-portrait {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px #6d4f1c, 0 0 16px rgb(216 178 92 / 0.38), 0 5px 14px rgb(0 0 0 / 0.55);
+}
+
+/* The scene picture frame: the painting sits in a stone frame with a
+   gold inner line and depth below it. Applied to the wrapper, which
+   clips the image. */
+.runic-frame {
+  box-shadow: inset 0 0 0 1px rgb(246 215 139 / 0.35), inset 0 -28px 34px rgb(0 0 0 / 0.35), 0 6px 18px rgb(0 0 0 / 0.5);
+  border-bottom: 2px solid var(--gold-dark);
+}
+.runic-frame-img {
+  box-shadow: inset 0 0 0 1px rgb(246 215 139 / 0.3), 0 6px 18px rgb(0 0 0 / 0.5);
+  border: 1px solid var(--gold-dark);
+}
+
+/* D&D Beyond sheet pieces (8 Dec 2026, matching the Beyond app
+   sheet the user photographed, in this Space's stone and gold):
+   the ability plaques are ornate framed plates, the full ability
+   name across the top, the modifier in its own inset box in the
+   middle, and the score in an oval overlapping the bottom edge.
+   Three across on a phone, four across from sm up, with the short
+   last row centred by the flex wrap around them. The save and
+   sense pills are long stone lozenges with a double-rule edge and
+   an oval cap holding the number: at the right end of a save pill,
+   at the left end of a sense pill. */
+.ddb-plaque {
+  position: relative;
+  width: calc(33.333% - 6px);
+  min-height: 104px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 9px 4px 20px;
+  border: 1px solid #55637c;
+  border-radius: 10px 10px 14px 14px;
+  background: linear-gradient(180deg, #2b3547 0%, #1f2836 60%, #182030 100%);
+  box-shadow: inset 0 0 0 3px #141a24, inset 0 0 0 4px #46536c, inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 10px rgb(0 0 0 / 0.42);
+  color: var(--text);
+}
+@media (min-width: 640px) {
+  .ddb-plaque { width: calc(25% - 6px); }
+}
+.ddb-plaque:disabled { opacity: 0.6; }
+.ddb-plaque-prompted {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 3px #141a24, inset 0 0 0 4px var(--gold-dark), 0 0 0 2px var(--gold), 0 0 16px rgb(216 178 92 / 0.35);
+}
+.ddb-plaque-name {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  text-align: center;
+  line-height: 1.2;
+}
+.ddb-plaque-mod {
+  margin-top: 7px;
+  min-width: 62px;
+  padding: 3px 8px;
+  border: 1px solid #55637c;
+  border-radius: 7px;
+  background: #232d3f;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), inset 0 -6px 10px rgb(0 0 0 / 0.3);
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--text);
+}
+.ddb-plaque-score {
+  position: absolute;
+  left: 50%;
+  bottom: -13px;
+  transform: translateX(-50%);
+  min-width: 52px;
+  padding: 2px 10px;
+  border: 1px solid #55637c;
+  border-radius: 999px;
+  background: #0d1016;
+  box-shadow: inset 0 0 0 2px #1a2231, 0 3px 7px rgb(0 0 0 / 0.5);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--text);
+}
+.ddb-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 5px 4px 12px;
+  border: 1px solid #4b586f;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #273144 0%, #1d2635 100%);
+  box-shadow: inset 0 0 0 2px #141a24, inset 0 0 0 3px #39465e, inset 0 1px 0 rgb(255 255 255 / 0.07);
+  color: var(--text);
+  text-align: left;
+}
+button.ddb-pill:disabled { opacity: 0.6; }
+.ddb-pill-prompted {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 2px #141a24, inset 0 0 0 3px var(--gold-dark), 0 0 0 2px var(--gold), 0 0 14px rgb(216 178 92 / 0.3);
+}
+.ddb-pill-static { padding: 4px 12px 4px 5px; }
+.ddb-pill-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 52px;
+  padding: 3px 10px;
+  border: 1px solid #55637c;
+  border-radius: 999px;
+  background: #141a24;
+  box-shadow: inset 0 0 0 2px #232d3f;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+/* The carved divider: a runed line with a single diamond at its
+   centre. Used sparingly, under the Chronicle heading, the turn menu
+   title and the character hub title, nowhere else. */
+.runic-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.runic-divider::before,
+.runic-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+}
+.runic-divider::before {
+  background: linear-gradient(90deg, transparent, #5a4a26 70%, #8a6224);
+}
+.runic-divider::after {
+  background: linear-gradient(90deg, #8a6224, #5a4a26 30%, transparent);
+}
+.runic-divider > span {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: radial-gradient(circle at 35% 30%, #ffedb3 0%, #d9a94f 55%, #8a6224 100%);
+  box-shadow: 0 0 8px rgb(217 169 79 / 0.55);
+}
+
+/* New Chronicle entries arrive rather than appear: a soft rise and fade.
+   Only entries mounted after the first render carry .chronicle-entry-new,
+   so reading back through the feed never replays the motion. */
+@keyframes chronicle-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.chronicle-entry-new {
+  animation: chronicle-in 0.55s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chronicle-entry-new { animation: none; }
+}
+
+/* DM status bar: Option A, the parchment scroll. The bar lives on
+   the divider line inside the Chronicle card, between the story
+   entries and the "What do you do?" form, straddling that border
+   (its wrapper in App.tsx pulls it over the deepened padding above
+   and below the line, so nothing is hidden under it). It is outside
+   the scrolling feed, so the story scrolling never carries it away,
+   and it is not pinned to the bottom of the screen. It is a framed
+   stone plaque holding an aged parchment sheet: warm cream with
+   mottled age spots, shaded curls along its top and bottom edges
+   and where it disappears behind the seal, and a rolled end on the
+   right drawn as a lit cylinder. The parchment never animates: only
+   the dark serif words on it change, fading in softly as they swap.
+   The wax seal overlaps the parchment's left edge, cast in deep red
+   wax from the player's own D20 seal photograph with its white
+   photo background removed (a transparent PNG), so the irregular
+   wax edge sits directly on the page with no white box or halo,
+   and a real drop shadow falls on the parchment beneath it. While
+   the DM is thinking or narrating the seal spins on the spot; when
+   he finishes it settles upright. */
+.dm-status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  padding: 9px 16px 9px 10px;
+  border: 1px solid var(--gold-dark);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1a212e 0%, #10141b 100%);
+  box-shadow: var(--shadow-pop);
+}
+.dm-scroll {
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  left: 38px;
+  right: 15px;
+  border-radius: 4px 10px 10px 4px;
+  background:
+    radial-gradient(130px 26px at 16% 0%, rgb(122 84 32 / 0.2), transparent 70%),
+    radial-gradient(170px 32px at 84% 112%, rgb(122 84 32 / 0.22), transparent 70%),
+    radial-gradient(80px 20px at 60% 16%, rgb(255 250 230 / 0.35), transparent 70%),
+    linear-gradient(180deg, #f4e7c6 0%, #ecd9ab 48%, #dfc48c 100%);
+  box-shadow:
+    inset 0 8px 12px rgb(122 84 32 / 0.28),
+    inset 0 -9px 13px rgb(122 84 32 / 0.34),
+    inset 16px 0 18px -8px rgb(90 60 20 / 0.38),
+    0 8px 18px rgb(0 0 0 / 0.45);
+}
+.dm-scroll-roll {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  right: -6px;
+  width: 17px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, #a97e3f 0%, #d9ba76 30%, #f2dfa9 52%, #c49b52 78%, #7d5a24 100%);
+  box-shadow:
+    inset 0 3px 4px rgb(255 246 214 / 0.55),
+    inset 0 -4px 5px rgb(84 56 16 / 0.5),
+    2px 3px 7px rgb(0 0 0 / 0.4);
+}
+.dm-status-text {
+  position: relative;
+  z-index: 2;
+  margin-left: 96px;
+  margin-right: 28px;
+  font-size: 17px;
+  font-style: italic;
+  line-height: 1.35;
+  color: #43300f;
+  animation: dm-text-in 0.35s ease-out both;
+}
+@keyframes dm-text-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.dm-seal {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  z-index: 3;
+  width: 82px;
+  height: 82px;
+  margin-top: -41px;
+  filter: drop-shadow(0 7px 10px rgb(0 0 0 / 0.6)) drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));
+}
+/* No border-radius and no cover crop: the PNG's transparency is the
+   seal's real irregular wax edge, and clipping it to a circle would
+   cut the wax and bring back a filled background shape. */
+.dm-seal-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.dm-seal-spinning .dm-seal-img {
+  animation: dm-seal-spin 2.6s linear infinite;
+}
+@keyframes dm-seal-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dm-seal-spinning .dm-seal-img { animation: none; }
+  .dm-status-text { animation: none; }
+}
