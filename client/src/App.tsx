@@ -3702,7 +3702,7 @@ type PlateDef = { id: string; name: string; img: string; aspect: number; blurb: 
 const PLATES: PlateDef[] = [
   { id: "central", name: "The Central Belt", img: plateCentral, aspect: 1.5, blurb: "Millbrook on its bay, Kerris across the Greyfirth, the pastures and Ravenhead, Stonebridge on the Esk, Highkeep on its black rock and soot-dark Bridgeford. The settled heart of Aldermark, where the campaign lives." },
   { id: "highlands", name: "The Highlands", img: plateHighlands, aspect: 1.5, blurb: "The Northern Highlands under snow, black Loch Morloch cutting down from Granite Harbour's coast, and Lochford at the loch's foot. Glens, pinewoods, clan halls and high wild country." },
-  { id: "isles", name: "The Isles", img: plateIsles, aspect: 1.5, blurb: "The green Western Isles in the western sea, and north of them the bare Northern Isles with their great stone circle and the Farlight scatter beyond. Sea lochs, turf roofs and wreckers' shores." },
+  { id: "isles", name: "The Isles", img: plateIsles, aspect: 1.5, blurb: "The green Western Isles in the western sea, and north of them the bare Northern Isles with their great stone circle and the Far Isles scatter beyond. Sea lochs, turf roofs and wreckers' shores." },
   { id: "westisle", name: "Westisle", img: plateWestisle, aspect: 2 / 3, blurb: "The whole second isle across the Narrow Sea, painted tall the way the isle runs: Northport divided in the north, Eastport on the east coast, Westport on the wild west, Southcove in the south." },
 ];
 function plateById(id: string): PlateDef {
@@ -4424,7 +4424,7 @@ function MemoryInspector() {
       {!inspector.isLoading && facts.length === 0 ? <p className="mt-2 text-[var(--dim)]">Nothing recorded yet. Facts land here as the story is played and classified.</p> : null}
       {st ? (
         <p className="mt-3 text-sm text-[var(--dim)]">
-          Memory v2 is {st.live ? "live in the turn path" : "built and standing by"}. Chronicle classified: {st.entriesIndexed} of {st.entriesTotal} entries, {st.beatsTotal} beats
+          Memory v2 is {st.live ? "live in the turn path" : "built and standing by"}. Chronicle classified: {st.entriesIndexed} of {st.entriesTotal} entries, {st.beatsEligible} eligible beats from {st.beatsStored} stored{st.beatsQuarantined > 0 ? `, ${st.beatsQuarantined} quarantined` : ""}{st.beatsRedacted > 0 ? `, ${st.beatsRedacted} redacted` : ""}
           {st.gate ? <> · Probe gate: {st.gate.probesRun} probes, {st.gate.leaks} leaks, {st.gate.pass ? "passed" : "not passed"} · Retrieval eval: {st.gate.eval.passed} of {st.gate.eval.total}</> : null}
           {st.fullContextFallbackArmed ? " · Full-context fallback armed (corpus under 80,000 tokens)" : ""}
         </p>

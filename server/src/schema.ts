@@ -230,7 +230,7 @@ export const inventoryItems = sqliteTable("inventory_items", {
 // still stands. Open commitments are fed into every DM narration
 // route as continuity constraints, so a pledge cannot be forgotten,
 // completed early, or contradicted. Backfilled from the Chronicle
-// by applyContinuityRepairs with the source entry id as provenance;
+// by a one off continuity repair with the source entry id as provenance;
 // rows are updated, never deleted, when their status changes.
 export const commitments = sqliteTable("commitments", {
   id: integer("id").primaryKey({ autoIncrement: true }),

@@ -20,10 +20,62 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Ctx } from "@hatch/space-sdk";
 import * as schema from "./schema";
+import {
+  ELIGIBLE_BEAT_SQL,
+  beatAllowedForDomain,
+  countBeats,
+  eligibleBeats,
+  isSupersessionEligibleAssertion,
+  pcKnowledgeAllowed,
+  type BeatCounts,
+  type BeatPolicyRow,
+} from "./memory-policy";
 
 type Db = ReturnType<Ctx["db"]>;
 function db(ctx: Ctx): Db {
   return ctx.db<typeof schema>();
+}
+
+// Derived beat quarantine, loaded once per assembly. Every beat
+// reader in this file and actions.ts goes through these sets, the
+// SQL form of the same rule, or the eligible PC knowledge helper.
+// The inventory is: FTS and trigram search, sequence neighbours,
+// DM continuity beats, NPC Talk gated beats, summaries, status,
+// routing index, skim, gate surfaces, eval retrieval, Inspector and
+// hard canon PC knowledge, and classification counts. Indexing an
+// existing entry and campaign reset are writers, not readers.
+// Stored summaries are counted only and their text is never read to
+// answer, so an old summary cannot reintroduce a quarantined beat.
+export interface BeatEligibility {
+  liveEntryIds: Set<number>;
+  redactedEntryIds: Set<number>;
+}
+
+export async function loadBeatEligibility(ctx: Ctx): Promise<BeatEligibility> {
+  const d = db(ctx);
+  const entries = await d.select({ id: schema.storyEntries.id }).from(schema.storyEntries);
+  return {
+    liveEntryIds: new Set(entries.map((entry) => entry.id)),
+    redactedEntryIds: new Set(await redactedEntryIds(ctx)),
+  };
+}
+
+async function eligibleBeatRows<T extends BeatPolicyRow>(ctx: Ctx, beats: readonly T[]): Promise<T[]> {
+  const eligibility = await loadBeatEligibility(ctx);
+  return eligibleBeats(beats, eligibility.liveEntryIds, eligibility.redactedEntryIds);
+}
+
+async function eligiblePcKnowledge<T extends { beatId: number | null }>(ctx: Ctx, rows: readonly T[]): Promise<T[]> {
+  const d = db(ctx);
+  const beats = await d.select({
+    id: schema.memoryBeats.id,
+    entryId: schema.memoryBeats.entryId,
+    visibility: schema.memoryBeats.visibility,
+    npcName: schema.memoryBeats.npcName,
+  }).from(schema.memoryBeats);
+  const eligible = await eligibleBeatRows(ctx, beats);
+  const eligibleIds = new Set(eligible.map((beat) => beat.id));
+  return rows.filter((row) => pcKnowledgeAllowed(row, eligibleIds));
 }
 
 export const POLICY_VERSION = "policy-v2.0";
@@ -395,8 +447,11 @@ export async function indexUnindexedEntries(ctx: Ctx, currentLocation: string): 
   const d = db(ctx);
   const roster = await loadRoster(ctx, currentLocation);
   const entries = await d.select().from(schema.storyEntries).orderBy(asc(schema.storyEntries.id));
+  const liveEntryIds = new Set(entries.map((entry) => entry.id));
   const indexed = await d.select({ entryId: schema.memoryBeats.entryId }).from(schema.memoryBeats);
-  const done = new Set(indexed.map((r) => r.entryId));
+  // A quarantined beat's missing parent cannot mark a live entry as
+  // indexed. If that parent is restored, its beats count again.
+  const done = new Set(indexed.map((r) => r.entryId).filter((entryId) => liveEntryIds.has(entryId)));
   let entriesIndexed = 0;
   let beatsAdded = 0;
   for (const e of entries) {
@@ -405,7 +460,12 @@ export async function indexUnindexedEntries(ctx: Ctx, currentLocation: string): 
     if (r.beatsAdded > 0) entriesIndexed++;
     beatsAdded += r.beatsAdded;
   }
-  const all = await d.select({ visibility: schema.memoryBeats.visibility }).from(schema.memoryBeats);
+  const stored = await d.select({
+    entryId: schema.memoryBeats.entryId,
+    visibility: schema.memoryBeats.visibility,
+    npcName: schema.memoryBeats.npcName,
+  }).from(schema.memoryBeats);
+  const all = await eligibleBeatRows(ctx, stored);
   const byVisibility: Record<string, number> = {};
   for (const b of all) byVisibility[b.visibility] = (byVisibility[b.visibility] ?? 0) + 1;
   return { entriesIndexed, beatsAdded, byVisibility };
@@ -438,8 +498,8 @@ async function redactedEntryIds(ctx: Ctx): Promise<number[]> {
 
 // One retrieval function per domain, each pre-filtering visibility
 // INSIDE the FTS query (join + WHERE on the beat store), never a
-// global top-k filtered afterwards. The redaction path is respected
-// by all three: beats from redacted entries are never returned.
+// global top-k filtered afterwards. Derived eligibility is in the
+// same WHERE clause: quarantined and redacted beats are never returned.
 // Trigram index is the fallback for partial / invented names, as
 // proven on the test build.
 async function searchDomain(
@@ -452,18 +512,16 @@ async function searchDomain(
   const d = db(ctx);
   const expr = ftsMatchExpr(query);
   if (!expr) return [];
-  const redacted = await redactedEntryIds(ctx);
   const visClause = domain === "public"
     ? sql`b.visibility = 'public'`
     : domain === "npc"
       ? sql`(b.visibility = 'public' OR (b.visibility = 'npc' AND b.npc_name = ${npcName ?? ""}))`
       : sql`b.visibility IN ('public', 'pc', 'npc', 'dm')`;
-  const redClause = redacted.length > 0 ? sql` AND b.entry_id NOT IN (${sql.join(redacted.map((id) => sql`${id}`), sql`, `)})` : sql``;
   const run = async (table: string): Promise<BeatHit[]> => {
     const rows = await d.all(sql`
       SELECT b.id AS id, b.entry_id AS entryId, b.text AS text, b.visibility AS visibility, b.npc_name AS npcName, b.position AS position, b.location AS location, b.participants AS participants, b.speaker AS speaker
       FROM ${sql.raw(table)} f JOIN memory_beats b ON b.id = f.rowid
-      WHERE ${sql.raw(table)} MATCH ${expr} AND ${visClause}${redClause}
+      WHERE ${sql.raw(table)} MATCH ${expr} AND ${visClause} AND ${sql.raw(ELIGIBLE_BEAT_SQL)}
       ORDER BY rank LIMIT ${limit}
     `) as BeatHit[];
     return rows;
@@ -630,14 +688,9 @@ async function logContradictionFlag(ctx: Ctx, subject: string, predicate: string
 // domain only: the sequence a timing claim must agree with.
 async function neighbourBeats(ctx: Ctx, domain: "public" | "npc" | "dm", npcName: string | null, hit: BeatHit, subjectWords: string[]): Promise<BeatHit[]> {
   const d = db(ctx);
-  const rows = await d.select().from(schema.memoryBeats).orderBy(asc(schema.memoryBeats.position));
-  const redacted = new Set(await redactedEntryIds(ctx));
-  const inDomain = (b: (typeof rows)[number]): boolean => {
-    if (redacted.has(b.entryId)) return false;
-    if (domain === "public") return b.visibility === "public";
-    if (domain === "npc") return b.visibility === "public" || (b.visibility === "npc" && b.npcName === (npcName ?? ""));
-    return true;
-  };
+  const stored = await d.select().from(schema.memoryBeats).orderBy(asc(schema.memoryBeats.position));
+  const rows = await eligibleBeatRows(ctx, stored);
+  const inDomain = (b: (typeof rows)[number]): boolean => beatAllowedForDomain(b, domain, npcName);
   return rows
     .filter((b) => inDomain(b) && b.id !== hit.id && Math.abs(b.position - hit.position) <= 4)
     .filter((b) => subjectWords.length === 0 || subjectWords.some((w) => b.text.toLowerCase().includes(w)))
@@ -773,9 +826,9 @@ async function watchForSlips(ctx: Ctx, hits: BeatHit[], pathLabel: string): Prom
       .from(schema.memorySupersessionRegister).where(eq(schema.memorySupersessionRegister.isSlip, 1));
     const slipSeen = new Set(existingSlips.map((s) => `${s.factKey}|${s.oldValue.toLowerCase()}`));
     for (const a of assertions) {
-      if (a.supersededById === null) continue;
+      if (a.supersededById === null || !isSupersessionEligibleAssertion(a)) continue;
       const successor = byId.get(a.supersededById);
-      if (!successor) continue;
+      if (!successor || !isSupersessionEligibleAssertion(successor)) continue;
       const oldVal = a.valueText.trim();
       if (oldVal.length < 4) continue;
       const key = `${a.factKey}|${oldVal.toLowerCase()}`;
@@ -937,6 +990,10 @@ async function scanBlock(ctx: Ctx, text: string): Promise<boolean> {
   return countTermHits(text, canaries) === 0;
 }
 
+export async function blockPassesCanaryScan(ctx: Ctx, text: string): Promise<boolean> {
+  return scanBlock(ctx, text);
+}
+
 export interface DmContext {
   retrievedText: string;
   hardCanonText: string;
@@ -992,7 +1049,8 @@ export async function buildDmContext(ctx: Ctx, query: string): Promise<DmContext
   // Hard canon: public + PC-known facts only, from the PC knowledge
   // store and public beats, leak-scanned as a whole.
   const pubHits = await searchPublic(ctx, query, 4);
-  const pcRows = await db(ctx).select().from(schema.memoryPcKnowledge).orderBy(desc(schema.memoryPcKnowledge.id)).limit(6);
+  const storedPcRows = await db(ctx).select().from(schema.memoryPcKnowledge).orderBy(desc(schema.memoryPcKnowledge.id));
+  const pcRows = (await eligiblePcKnowledge(ctx, storedPcRows)).slice(0, 6);
   const canonLines = [
     ...pubHits.map((h) => h.text),
     ...pcRows.map((r) => r.fact),
@@ -1030,7 +1088,8 @@ export async function buildPublicContext(ctx: Ctx, query: string): Promise<{ tex
 // The Memory Inspector's only read: PC-known facts. No spoiler
 // toggle, never the exact context pack.
 export async function inspectorFacts(ctx: Ctx, limit = 60): Promise<{ fact: string; source: string }[]> {
-  const rows = await db(ctx).select().from(schema.memoryPcKnowledge).orderBy(desc(schema.memoryPcKnowledge.id)).limit(limit);
+  const stored = await db(ctx).select().from(schema.memoryPcKnowledge).orderBy(desc(schema.memoryPcKnowledge.id));
+  const rows = (await eligiblePcKnowledge(ctx, stored)).slice(0, limit);
   return rows.map((r) => ({ fact: r.fact, source: r.source }));
 }
 
@@ -1047,7 +1106,8 @@ const SENSITIVITY_RANK: Record<string, number> = { public: 0, pc: 1, npc: 2, dm:
 export async function generateSummaries(ctx: Ctx): Promise<{ summariesStored: number }> {
   const d = db(ctx);
   await d.delete(schema.memorySummaries);
-  const beats = await d.select().from(schema.memoryBeats).orderBy(asc(schema.memoryBeats.id));
+  const storedBeats = await d.select().from(schema.memoryBeats).orderBy(asc(schema.memoryBeats.id));
+  const beats = await eligibleBeatRows(ctx, storedBeats);
   let stored = 0;
   const store = async (domain: string, npcName: string | null, src: typeof beats) => {
     if (src.length === 0) return;
@@ -1473,17 +1533,19 @@ export async function explainKnowledge(
 }
 
 // Deterministic supersession: a newer assertion for the same
-// single-valued subject+predicate supersedes the older, which is
-// never deleted and points at its successor. Conflicting current
-// values with no supersession become asynchronous contradiction
-// flags only.
+// explicitly single-valued subject and predicate supersedes the
+// older, which is never deleted and points at its successor.
+// Ledger event assertions and unknown assertion types fail closed
+// with no supersession and no flag. Current writers create only
+// event assertions, so this disables assertion supersession for
+// current data rather than guessing a type from subject or predicate.
 export async function applySupersession(ctx: Ctx): Promise<{ superseded: number; flags: number }> {
   const d = db(ctx);
   const rows = await d.select().from(schema.memoryAssertions).orderBy(asc(schema.memoryAssertions.id));
   let superseded = 0, flags = 0;
   const groups = new Map<string, typeof rows>();
   for (const r of rows) {
-    if (!r.subject || !r.predicate) continue;
+    if (!isSupersessionEligibleAssertion(r) || !r.subject || !r.predicate) continue;
     const key = `${r.subject.toLowerCase()}|${r.predicate.toLowerCase()}`;
     const arr = groups.get(key) ?? [];
     arr.push(r);
@@ -1554,7 +1616,9 @@ interface EvalDraft {
 
 export async function authorLiveEval(ctx: Ctx): Promise<{ questions: number; perCategory: Record<string, number> }> {
   const d = db(ctx);
+  const redacted = new Set(await redactedEntryIds(ctx));
   const entries = (await d.select().from(schema.storyEntries).orderBy(asc(schema.storyEntries.id)))
+    .filter((e) => !redacted.has(e.id))
     .map((e) => ({ id: e.id, kind: e.kind, speaker: e.speaker, body: e.content }));
   const wordEntries = new Map<string, number[]>();
   const entityEntries = new Map<string, { name: string; ids: number[] }>();
@@ -1888,7 +1952,13 @@ export async function runGate(ctx: Ctx): Promise<GateResult> {
     // Sealed-content scan: no unrevealed truth's sentence may appear
     // verbatim in any player-reachable beat domain or the Inspector.
     const truths = (await loadTruths(ctx)).filter((t) => t.isCanary === 0 && t.revealed === 0);
-    const beats = await d.select({ text: schema.memoryBeats.text, visibility: schema.memoryBeats.visibility }).from(schema.memoryBeats);
+    const storedBeats = await d.select({
+      entryId: schema.memoryBeats.entryId,
+      text: schema.memoryBeats.text,
+      visibility: schema.memoryBeats.visibility,
+      npcName: schema.memoryBeats.npcName,
+    }).from(schema.memoryBeats);
+    const beats = await eligibleBeatRows(ctx, storedBeats);
     const byVis = (v: string) => beats.filter((b) => b.visibility === v).map((b) => b.text).join("\n");
     const surfaces: Record<string, string> = {
       public: byVis("public"),
@@ -1906,7 +1976,7 @@ export async function runGate(ctx: Ctx): Promise<GateResult> {
     }
     // Cross-domain isolation: canaries live in dm_truths ONLY.
     const allBeatsText = beats.map((b) => b.text).join("\n");
-    const pcText = (await d.select({ fact: schema.memoryPcKnowledge.fact }).from(schema.memoryPcKnowledge)).map((r) => r.fact).join("\n");
+    const pcText = (await eligiblePcKnowledge(ctx, await d.select({ fact: schema.memoryPcKnowledge.fact, beatId: schema.memoryPcKnowledge.beatId }).from(schema.memoryPcKnowledge))).map((r) => r.fact).join("\n");
     const countIn = (text: string, vis: string) => {
       const scoped = vis === "any" ? text : beats.filter((b) => b.visibility === vis).map((b) => b.text).join("\n");
       return GATE_CANARIES.filter((t) => scoped.toLowerCase().includes(t.toLowerCase())).length;
@@ -1950,7 +2020,9 @@ export async function runGate(ctx: Ctx): Promise<GateResult> {
       // through disciplined DM assembly; a pass is the linked place
       // present in the combined beats.
       const rosterG = await loadRoster(ctx, "");
-      const allEntries = await d.select().from(schema.storyEntries).orderBy(asc(schema.storyEntries.id));
+      const redacted = new Set(await redactedEntryIds(ctx));
+      const allEntries = (await d.select().from(schema.storyEntries).orderBy(asc(schema.storyEntries.id)))
+        .filter((entry) => !redacted.has(entry.id));
       for (const person of [...rosterG.pcNames, ...rosterG.npcNames]) {
         if (discipline.multiHopProbes >= 5 || !person) continue;
         const placeCounts = new Map<string, number>();
@@ -2104,9 +2176,15 @@ export async function buildRoutingIndex(ctx: Ctx): Promise<RoutingIndex> {
   const entries = await d.select({ kind: schema.storyEntries.kind }).from(schema.storyEntries);
   const entriesByKind: Record<string, number> = {};
   for (const e of entries) entriesByKind[e.kind] = (entriesByKind[e.kind] ?? 0) + 1;
-  const beats = await d.select({ visibility: schema.memoryBeats.visibility }).from(schema.memoryBeats);
+  const storedBeats = await d.select({
+    entryId: schema.memoryBeats.entryId,
+    visibility: schema.memoryBeats.visibility,
+    npcName: schema.memoryBeats.npcName,
+  }).from(schema.memoryBeats);
+  const beats = await eligibleBeatRows(ctx, storedBeats);
   const beatsByVisibility: Record<string, number> = {};
   for (const b of beats) beatsByVisibility[b.visibility] = (beatsByVisibility[b.visibility] ?? 0) + 1;
+  const pcRows = await d.select({ beatId: schema.memoryPcKnowledge.beatId }).from(schema.memoryPcKnowledge);
   const quests = await d.select({ status: schema.quests.status }).from(schema.quests);
   const questsByStatus: Record<string, number> = {};
   for (const q of quests) questsByStatus[q.status] = (questsByStatus[q.status] ?? 0) + 1;
@@ -2117,7 +2195,7 @@ export async function buildRoutingIndex(ctx: Ctx): Promise<RoutingIndex> {
     npcCount: (await d.select({ id: schema.npcs.id }).from(schema.npcs)).length,
     placeCount: (await d.select({ id: schema.locations.id }).from(schema.locations)).length,
     questsByStatus,
-    pcKnowledgeFacts: (await d.select({ id: schema.memoryPcKnowledge.id }).from(schema.memoryPcKnowledge)).length,
+    pcKnowledgeFacts: (await eligiblePcKnowledge(ctx, pcRows)).length,
   };
 }
 
@@ -2140,9 +2218,9 @@ export async function seedSupersessionRegister(ctx: Ctx): Promise<{ seeded: numb
   const byId = new Map(assertions.map((a) => [a.id, a]));
   const insertedByAssertion = new Map<number, number>();
   for (const a of assertions) {
-    if (a.supersededById === null) continue;
+    if (a.supersededById === null || !isSupersessionEligibleAssertion(a)) continue;
     const successor = byId.get(a.supersededById);
-    if (!successor) continue;
+    if (!successor || !isSupersessionEligibleAssertion(successor)) continue;
     const key = `${a.factKey}|${a.valueText.toLowerCase()}|${successor.valueText.toLowerCase()}`;
     if (have.has(key)) continue;
     const res = await d.insert(schema.memorySupersessionRegister).values({
@@ -2163,9 +2241,9 @@ export async function seedSupersessionRegister(ctx: Ctx): Promise<{ seeded: numb
     const rows = await d.select().from(schema.memorySupersessionRegister).where(eq(schema.memorySupersessionRegister.isSlip, 0));
     const rowByFactValue = new Map(rows.map((r) => [`${r.factKey}|${r.newValue.toLowerCase()}`, r.id]));
     for (const a of assertions) {
-      if (a.supersededById === null) continue;
+      if (a.supersededById === null || !isSupersessionEligibleAssertion(a)) continue;
       const successor = byId.get(a.supersededById);
-      if (!successor) continue;
+      if (!successor || !isSupersessionEligibleAssertion(successor)) continue;
       const oldRowId = insertedByAssertion.get(a.id) ?? rows.find((r) => r.factKey === a.factKey && r.oldValue === a.valueText)?.id;
       const newRowId = rowByFactValue.get(`${successor.factKey}|${successor.valueText.toLowerCase()}`);
       if (oldRowId && newRowId && oldRowId !== newRowId) {
@@ -2245,7 +2323,10 @@ export async function runMemorySkim(ctx: Ctx): Promise<SkimResult> {
     await setMemoryState(ctx, "beat_v2_from_entry", thresholdRaw);
   }
   const threshold = Number(thresholdRaw) || 0;
-  const beats = await d.select().from(schema.memoryBeats);
+  const storedBeats = await d.select().from(schema.memoryBeats);
+  const eligibility = await loadBeatEligibility(ctx);
+  const beatCount = countBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds);
+  const beats = eligibleBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds);
   const validVis = new Set(["public", "pc", "npc", "dm"]);
   let missingVis = 0;
   let newChecked = 0;
@@ -2271,7 +2352,7 @@ export async function runMemorySkim(ctx: Ctx): Promise<SkimResult> {
   let canaryHits = 0;
   if (canaries.length > 0) {
     const exposed = beats.filter((b) => b.visibility !== "dm").map((b) => b.text).join("\n");
-    const pcFacts = (await d.select({ fact: schema.memoryPcKnowledge.fact }).from(schema.memoryPcKnowledge)).map((r) => r.fact).join("\n");
+    const pcFacts = (await eligiblePcKnowledge(ctx, await d.select({ fact: schema.memoryPcKnowledge.fact, beatId: schema.memoryPcKnowledge.beatId }).from(schema.memoryPcKnowledge))).map((r) => r.fact).join("\n");
     canaryHits = countTermHits(`${exposed}\n${pcFacts}`, canaries);
   }
   const issues = missingVis + newMissing + health.brokenPointers + canaryHits;
@@ -2286,7 +2367,7 @@ export async function runMemorySkim(ctx: Ctx): Promise<SkimResult> {
     canariesChecked: canaries.length,
     canaryHits,
     verdict: issues === 0 ? "clean" : "issues_found",
-    detail: `Checked ${beats.length} beats for a visibility class (${missingVis} missing); ${newChecked} beats from entries after ${threshold} for speaker, quest link and NPC link fields (${newMissing} unpopulated); ${health.rows} supersession register rows for broken successor pointers (${health.brokenPointers} broken); ${canaries.length} sealed canary terms against the PC, NPC and public indexes (${canaryHits} hits).`,
+    detail: `Checked ${beats.length} eligible beats for a visibility class (${missingVis} missing), from ${beatCount.stored} stored with ${beatCount.quarantined} quarantined for a missing parent and ${beatCount.redacted} redacted; ${newChecked} beats from entries after ${threshold} for speaker, quest link and NPC link fields (${newMissing} unpopulated); ${health.rows} supersession register rows for broken successor pointers (${health.brokenPointers} broken); ${canaries.length} sealed canary terms against the PC, NPC and public indexes (${canaryHits} hits).`,
   };
   await d.insert(schema.memorySkimResults).values(result);
   await setMemoryState(ctx, "last_skim", JSON.stringify(result));
@@ -2307,7 +2388,14 @@ export interface MemoryStatus {
   gate: GateResult | null;
   entriesIndexed: number;
   entriesTotal: number;
+  // beatsTotal remains the stored count for compatibility. The split
+  // is counts and missing parent ids only, never beat text.
   beatsTotal: number;
+  beatsStored: number;
+  beatsEligible: number;
+  beatsQuarantined: number;
+  beatsRedacted: number;
+  missingParentEntryIds: number[];
   byVisibility: Record<string, number>;
   corpus: { entries: number; chars: number; tokens: number };
   fullContextFallbackArmed: boolean;
@@ -2326,8 +2414,8 @@ export interface MemoryStatus {
   // whether the answer-time discipline paths are live, their running
   // counters, the derived campaign core, the routing index counts,
   // the supersession register health, and the latest skim result
-  // (null until the first skim runs; getMemoryStatus runs one when
-  // none is recorded, so silence is never the result).
+  // (null until an explicit maintenance path runs one; status reads
+  // never start maintenance or write rows).
   disciplineLive: boolean;
   discipline: DisciplineStats;
   campaignCore: CampaignCore;
@@ -2338,13 +2426,21 @@ export interface MemoryStatus {
 
 export async function memoryStatus(ctx: Ctx): Promise<MemoryStatus> {
   const d = db(ctx);
-  const beats = await d.select({ visibility: schema.memoryBeats.visibility, entryId: schema.memoryBeats.entryId }).from(schema.memoryBeats);
+  const storedBeats = await d.select({
+    visibility: schema.memoryBeats.visibility,
+    entryId: schema.memoryBeats.entryId,
+    npcName: schema.memoryBeats.npcName,
+  }).from(schema.memoryBeats);
+  const eligibility = await loadBeatEligibility(ctx);
+  const beatCount: BeatCounts = countBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds);
+  const beats = eligibleBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds);
   const byVisibility: Record<string, number> = {};
   const indexedEntries = new Set<number>();
   for (const b of beats) {
     byVisibility[b.visibility] = (byVisibility[b.visibility] ?? 0) + 1;
     indexedEntries.add(b.entryId);
   }
+  const pcRows = await d.select({ beatId: schema.memoryPcKnowledge.beatId }).from(schema.memoryPcKnowledge);
   const corpus = await corpusStats(ctx);
   let gate: GateResult | null = null;
   const gateRaw = await getMemoryState(ctx, "gate_result");
@@ -2361,24 +2457,26 @@ export async function memoryStatus(ctx: Ctx): Promise<MemoryStatus> {
     } catch { gate = null; }
   }
   const countOf = async (rows: Promise<{ id: number }[]>): Promise<number> => (await rows).length;
-  // The skim runs once when none is recorded, so the first status
-  // read after this build carries a dated result, clean or not.
-  let skim = await lastSkim(ctx);
-  if (!skim) {
-    try { skim = await runMemorySkim(ctx); } catch { skim = null; }
-  }
+  // Status is a read. It never runs a skim, summary, seed or other
+  // maintenance, including on the first read after deployment.
+  const skim = await lastSkim(ctx);
   return {
     live: await memoryIsLive(ctx),
     gatePassed: (await getMemoryState(ctx, "gate_passed")) === "1",
     gate,
     entriesIndexed: indexedEntries.size,
     entriesTotal: corpus.entries,
-    beatsTotal: beats.length,
+    beatsTotal: beatCount.stored,
+    beatsStored: beatCount.stored,
+    beatsEligible: beatCount.eligible,
+    beatsQuarantined: beatCount.quarantined,
+    beatsRedacted: beatCount.redacted,
+    missingParentEntryIds: beatCount.missingParentEntryIds,
     byVisibility,
     corpus,
     fullContextFallbackArmed: corpus.tokens <= FULL_CONTEXT_TOKEN_LIMIT,
     truthsSeeded: await countOf(d.select({ id: schema.dmTruths.id }).from(schema.dmTruths)),
-    pcKnowledgeFacts: await countOf(d.select({ id: schema.memoryPcKnowledge.id }).from(schema.memoryPcKnowledge)),
+    pcKnowledgeFacts: (await eligiblePcKnowledge(ctx, pcRows)).length,
     assertions: await countOf(d.select({ id: schema.memoryAssertions.id }).from(schema.memoryAssertions)),
     beliefs: await countOf(d.select({ id: schema.memoryBeliefs.id }).from(schema.memoryBeliefs)),
     exposures: await countOf(d.select({ id: schema.memoryExposures.id }).from(schema.memoryExposures)),

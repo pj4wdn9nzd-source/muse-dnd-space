@@ -4,11 +4,19 @@ import * as schema from "./schema";
 import { SRD_CHAPTERS, SRD_DIGEST, SRD_META, SRD_RULES, clericRowFor, encounterXpFor, hitDieForClass, searchSrdRules, xpFloorForLevel, xpForCr, xpNextThreshold } from "./srd";
 import { MONSTER_SOURCES, OPEN5E_DIGEST, OPEN5E_META } from "./open5e";
 import {
-buildDmContext, buildNpcContext, explainKnowledge, fencePlayerText,
-indexStoryEntry, indexUnindexedEntries, inspectorFacts, loadRoster,
+blockPassesCanaryScan, buildDmContext, buildNpcContext, explainKnowledge, fencePlayerText,
+indexStoryEntry, indexUnindexedEntries, inspectorFacts, loadBeatEligibility, loadRoster,
 memoryIsLive, memoryStatus, promoteMemory, proposeWriteback, runGate,
 syncLedgerKnowledge, validateStateDelta,
 } from "./memory";
+import {
+  beatAllowedForDomain,
+  beliefAllowedForNpc,
+  eligibleBeats,
+  failClosedOptional,
+  isExactConversationLine,
+  npcDialogueContextLines,
+} from "./memory-policy";
 
 export const START = {
   // EXAMPLE CAMPAIGN SEED. This is a small, clearly labelled example
@@ -3125,9 +3133,9 @@ async function reconcileNarration(ctx: Ctx, campaign: CampaignRow, narration: st
    from the recent Chronicle beats for that NPC, into the turn
    context labelled as a continuity constraint, and it adds two
    standing instructions, the graded change rule and the
-   contradiction signalling rule, to both the DM narration path
-   (dmInfer, which every narration route shares) and the NPC
-   dialogue path (talkToNpc). */
+   contradiction signalling rule, to the DM narration path
+   (dmInfer, which every narration route shares). NPC Talk has a
+   separate fail-closed context and never reads this block. */
 
 const DEMEANOUR_GRADED_CHANGE_RULE =
   "Demeanour continuity, graded change rule: an NPC's demeanour may only change gradually and with a visible in-scene cause, something said, done, revealed, threatened or relieved in this scene and shown in the narration itself. When it does shift, residual signs of the prior established state must remain visible, for example hesitation, a glance for support, a shaking hand under the firm words, or a voice that steadies only after a breath, unless the narration itself supplies a clear cause for a sharper change. An established demeanour must never silently vanish between one post and the next: do not drop fear, grief, suspicion, shame, bravado or any other established state without showing its trace or its cause.";
@@ -3163,8 +3171,8 @@ function parseContinuityIdList(raw: string): number[] {
 // back to the most recent Chronicle entries that name them when no
 // beat matches. The beat text itself is the evidence offered: no
 // emotional state is ever invented beyond what those beats show.
-// `forceNames` names NPCs who are present by definition (the person
-// being talked to in talkToNpc) even when the tests above miss them.
+// `forceNames` names NPCs a DM caller knows are present even when
+// the tests above miss them.
 // Returns an empty string when nobody present can be constrained, so
 // a scene with no known NPC present prompts exactly as before apart
 // from the standing rules line.
@@ -3205,17 +3213,24 @@ async function buildNpcContinuityBlock(
   if (present.length === 0) return "";
 
   type BeatRow = typeof schema.memoryBeats.$inferSelect;
-  let beats: BeatRow[] = [];
-  try {
-    beats = await db.select().from(schema.memoryBeats).orderBy(desc(schema.memoryBeats.id)).limit(400);
-  } catch {
-    beats = [];
-  }
   type EntryRow = typeof schema.storyEntries.$inferSelect;
+  let beats: BeatRow[] = [];
   let wideEntries: EntryRow[] = [];
   try {
-    wideEntries = await db.select().from(schema.storyEntries).orderBy(desc(schema.storyEntries.id)).limit(40);
+    // DM audience only. Broad Chronicle domains remain available,
+    // but derived quarantine and redaction are applied before any
+    // mention matching, and the entry fallback excludes redacted
+    // entries so it cannot reintroduce ineligible text.
+    const eligibility = await loadBeatEligibility(ctx);
+    const storedBeats = await db.select().from(schema.memoryBeats).orderBy(desc(schema.memoryBeats.id));
+    beats = eligibleBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds)
+      .filter((beat) => beatAllowedForDomain(beat, "dm", null))
+      .slice(0, 400);
+    wideEntries = (await db.select().from(schema.storyEntries).orderBy(desc(schema.storyEntries.id)))
+      .filter((entry) => !eligibility.redactedEntryIds.has(entry.id))
+      .slice(0, 40);
   } catch {
+    beats = [];
     wideEntries = [];
   }
 
@@ -3278,8 +3293,8 @@ async function buildNpcContinuityBlock(
    The demeanour build above fixed one instance of a general
    pattern: narration generating freely while the constraining fact
    lived in stored state somewhere else. This pack generalises it.
-   One pack is assembled for every DM narration route (all routes
-   share dmInfer, and NPC dialogue assembles the scoped variant):
+   One pack is assembled for every DM narration route, and only
+   for that DM audience:
    the present-NPC pack (the demeanour block, extended with physical
    status, presence and per-person knowledge), knowledge rules that
    bind main narration and not only Talk, open commitments and the
@@ -3308,13 +3323,11 @@ const ATLAS_GUARD_RULE =
 
 const CONTINUITY_RULES_LINE = `${KNOWLEDGE_CONTINUITY_RULE} ${COMMITMENTS_RULE} ${TRAVEL_GUARD_RULE} ${CUSTODY_RULE} ${ATLAS_GUARD_RULE}`;
 
-// Assembles the full continuity pack for one narration turn.
-// `forNpcDialogue` scopes the pack to what an NPC conversation may
-// carry: the present-NPC pack for the person being talked to, the
-// knowledge and commitments rules, and the clock, without the
-// party's private state (hit points, purse, custody), which an NPC
-// reply must never be fed. Every section fails soft: a section that
-// cannot be built is omitted rather than costing the turn.
+// Assembles the full continuity pack for one DM narration turn.
+// This is a DM audience function only. NPC Talk never calls it and
+// has its own fail-closed context boundary in memory-policy.ts.
+// Every section fails soft: a section that cannot be built is
+// omitted rather than costing the turn.
 async function buildContinuityPack(
   ctx: Ctx,
   campaign: CampaignRow,
@@ -3322,7 +3335,6 @@ async function buildContinuityPack(
   recentEntries: { speaker: string; kind: string; content: string }[],
   framingText: string,
   forceNames: string[] = [],
-  forNpcDialogue = false,
 ): Promise<string> {
   const db = ctx.db<typeof schema>();
   const sections: string[] = [];
@@ -3363,7 +3375,7 @@ async function buildContinuityPack(
     sections.push(travelLines.join("\n"));
   } catch { /* the travel line in the prompt still carries the clock */ }
 
-  if (!forNpcDialogue) {
+  {
     // PC state and custody: the party's real numbers and holdings.
     try {
       const chars = await db.select().from(schema.characters).orderBy(asc(schema.characters.id));
@@ -4646,6 +4658,11 @@ const memoryStatusResponse = z.object({
   entriesIndexed: z.number(),
   entriesTotal: z.number(),
   beatsTotal: z.number(),
+  beatsStored: z.number(),
+  beatsEligible: z.number(),
+  beatsQuarantined: z.number(),
+  beatsRedacted: z.number(),
+  missingParentEntryIds: z.array(z.number()),
   byVisibility: z.record(z.string(), z.number()),
   corpus: z.object({ entries: z.number(), chars: z.number(), tokens: z.number() }),
   fullContextFallbackArmed: z.boolean(),
@@ -4750,7 +4767,6 @@ export const Actions = {
       const quests = await db.select().from(schema.quests).orderBy(desc(schema.quests.updatedAt));
       const commitmentRows = await db.select().from(schema.commitments).orderBy(asc(schema.commitments.id));
       const items = await db.select().from(schema.inventoryItems).orderBy(asc(schema.inventoryItems.name));
-      const locs = await db.select().from(schema.locations).orderBy(asc(schema.locations.name));
       const npcs = await db.select().from(schema.npcs).orderBy(asc(schema.npcs.name));
       const storyRows = await db.select().from(schema.storyEntries).orderBy(desc(schema.storyEntries.id)).limit(100);
       const allStory = await db.select({ id: schema.storyEntries.id }).from(schema.storyEntries);
@@ -7085,92 +7101,96 @@ export const Actions = {
       }
       const npcName = npc?.name ?? args.npcName.trim();
       if (!npcName) throw new Error("Choose who you are talking to first.");
-      const persona = npc
-        ? `${npc.name}, ${npc.role}${npc.locationName ? `, usually at ${npc.locationName}` : ""}. Disposition toward the party: ${npc.disposition}. What is known about them: ${npc.description}`
-        : `${npcName}, a person present in the current scene at ${campaign.currentLocation}. Invent a consistent, grounded personality that fits the setting and remember it for later turns.`;
-
       await db.insert(schema.storyEntries).values({
         kind: "player_action",
         speaker: `${speaker} → ${npcName}`,
         content: args.message,
       });
 
-      const recent = await db.select().from(schema.storyEntries).orderBy(desc(schema.storyEntries.id)).limit(12);
-      const recentText = recent.reverse().map((r) => `${r.speaker || r.kind}: ${r.content}`).join("\n");
-
-      // The rumour ledger is checked before this person speaks: what
-      // they should know by now, given where they live, who they are
-      // to the events, and how long the news has had to travel to
-      // reach them, and nothing beyond that.
-      await backfillQuestEvents(ctx, campaign);
-      const knownToNpc = await eventsKnownToNpc(ctx, campaign, npc ?? { name: npcName, locationName: campaign.currentLocation });
-
-      // Memory v2 (live path only): this person's context comes from
-      // the gated NPC domain, public beats and beats scoped to them,
-      // nothing else, and the sealed DM reserve is NOT in this
-      // prompt at all. The recent-chronicle window narrows to this
-      // conversation's own lines, so the NPC cannot speak from
-      // scenes they were never in. Before switch-on, the prompt is
-      // built exactly as it always was.
-      const talkMemLive = await memoryIsLive(ctx);
-      let npcMemoryBlock = "";
-      let recentForPrompt = recentText;
-      if (talkMemLive) {
-        try {
+      // NPC Talk fails closed, unconditionally. The optional context
+      // is assembled as one unit, so any error returns the empty
+      // context rather than a partial or unfiltered fallback. The
+      // only campaign data that can reach the prompt is the typed
+      // boundary in npcDialogueContextLines: name, observable day,
+      // time and present location, eligible public or own-NPC beats,
+      // ledger events known to them, checked beliefs, the exact
+      // conversation and the current fenced message below.
+      const emptyTalkContext = {
+        gatedMemoryText: "",
+        gatedContinuityText: "",
+        ledgerText: "",
+        beliefTexts: [] as string[],
+        exactConversationText: "",
+      };
+      const talkContext = await failClosedOptional(async () => {
+        await backfillQuestEvents(ctx, campaign);
+        if (await memoryIsLive(ctx)) {
           await indexUnindexedEntries(ctx, campaign.currentLocation);
           await syncLedgerKnowledge(ctx);
-          const npcCtx = await buildNpcContext(ctx, npcName, args.message);
-          if (npcCtx.text) {
-            npcMemoryBlock = `What you yourself remember from scenes you were part of, and word that is public where you live (memory v2, gated to what this person could know, nothing beyond this and the ledger above is yours to know):\n${npcCtx.text}`;
-          }
-          const convo = recent.filter((r) => r.speaker === npcName || (r.speaker ?? "").includes(`→ ${npcName}`) || r.speaker === speaker);
-          recentForPrompt = convo.map((r) => `${r.speaker || r.kind}: ${r.content}`).join("\n");
-        } catch {
-          npcMemoryBlock = "";
-          recentForPrompt = recentText;
         }
-      }
 
-      // NPC demeanour continuity, same fix as the DM narration
-      // path: this person's stored disposition and description plus
-      // their last established emotional state from the recent
-      // Chronicle beats, labelled as a constraint their reply must
-      // respect, with the graded change and contradiction
-      // signalling rules applied to their own speech and manner.
-      // Built after the memory sweep above so the beats are current;
-      // a failure here must never cost the conversation.
-      let npcContinuityBlock = "";
-      try {
-        const continuityNpcs: ContinuityNpc[] = npc
-          ? [{ id: npc.id, name: npc.name, disposition: npc.disposition, description: npc.description, isSealed: npc.isSealed, locationName: npc.locationName, role: npc.role, status: npc.status }]
-          : [];
-        // The full continuity pack, scoped for dialogue: the
-        // present-NPC pack for this person (now carrying status,
-        // presence and what they personally know and believe), the
-        // open commitments and the clock, without the party's
-        // private state, which no NPC reply is ever fed.
-        npcContinuityBlock = await buildContinuityPack(ctx, campaign, continuityNpcs, recent, args.message, [npcName], true);
-      } catch {
-        npcContinuityBlock = "";
-      }
-      const talkDemeanourRules = `Demeanour continuity for your reply, apply both rules to yourself, your speech and your manner. ${DEMEANOUR_GRADED_CHANGE_RULE} ${DEMEANOUR_CONTRADICTION_RULE} In this conversation that means: if what you are about to say contradicts something you privately admitted earlier in the Chronicle, deliver it as self-presentation, through hesitation, over-insistence, a glance aside or a hand that will not quite steady, and never act as if the earlier admission never happened. Knowledge continuity for your reply: ${KNOWLEDGE_CONTINUITY_RULE} Commitments: ${COMMITMENTS_RULE}`;
+        const npcCtx = await buildNpcContext(ctx, npcName, args.message);
+        const eligibility = await loadBeatEligibility(ctx);
+        const storedBeats = await db.select().from(schema.memoryBeats).orderBy(desc(schema.memoryBeats.id));
+        const gatedBeats = eligibleBeats(storedBeats, eligibility.liveEntryIds, eligibility.redactedEntryIds)
+          .filter((beat) => beatAllowedForDomain(beat, "npc", npcName));
+        // Mention matching happens only inside the gated set. It can
+        // choose demeanour evidence, but it is not a knowledge grant.
+        const continuityHits = gatedBeats.filter((beat) =>
+          (npc !== null && parseContinuityIdList(beat.npcIds).includes(npc.id))
+          || beat.speaker === npcName
+          || beat.npcName === npcName
+          || beat.participants.includes(npcName)
+          || beat.text.includes(npcName),
+        ).slice(0, 2);
+        let gatedContinuityText = continuityHits
+          .map((beat) => `"${continuitySnippet(beat.text, 300)}" (Chronicle entry ${beat.entryId})`)
+          .join(" ; ");
+        if (!(await blockPassesCanaryScan(ctx, gatedContinuityText))) gatedContinuityText = "";
+
+        const knownToNpc = await eventsKnownToNpc(
+          ctx,
+          campaign,
+          npc ?? { name: npcName, locationName: campaign.currentLocation },
+        );
+        const beliefRows = await db.select().from(schema.memoryBeliefs)
+          .where(eq(schema.memoryBeliefs.npcName, npcName))
+          .orderBy(desc(schema.memoryBeliefs.id));
+        const assertions = await db.select().from(schema.memoryAssertions);
+        const assertionByFactKey = new Map(assertions.map((assertion) => [assertion.factKey, assertion]));
+        const exposures = await db.select().from(schema.memoryExposures)
+          .where(eq(schema.memoryExposures.npcName, npcName));
+        const beliefTexts = beliefRows
+          .filter((belief) => beliefAllowedForNpc(belief, npcName, assertionByFactKey.get(belief.factKey), exposures))
+          .slice(0, 3)
+          .map((belief) => continuitySnippet(belief.belief, 200));
+
+        const recent = await db.select().from(schema.storyEntries).orderBy(desc(schema.storyEntries.id)).limit(100);
+        const exactConversation = recent
+          .filter((entry) => !eligibility.redactedEntryIds.has(entry.id) && isExactConversationLine(entry.speaker, npcName))
+          .slice(0, 12)
+          .reverse();
+        return {
+          gatedMemoryText: npcCtx.text,
+          gatedContinuityText,
+          ledgerText: ledgerText(knownToNpc),
+          beliefTexts,
+          exactConversationText: exactConversation.map((entry) => `${entry.speaker}: ${entry.content}`).join("\n"),
+        };
+      }, emptyTalkContext);
 
       const prompt = [
-        `Campaign: ${campaign.title}. Setting: ${campaign.setting}. Palette and tone: ${campaign.worldPalette}.`,
-        `Current location: ${campaign.currentLocation || "where the story currently is"}. Session ${campaign.sessionNumber}.`,
-        `You are playing exactly one person: ${persona}`,
-        npcContinuityBlock,
-        talkDemeanourRules,
-        knownToNpc.length
-          ? `What you know from the shared rumour ledger, checked for you before this conversation, given where you live, your part in these events and the time the news has had to reach you:\n${ledgerText(knownToNpc)}\nYou know these things as settled fact. Refer to them naturally when they bear on what is said, believe a true account of them without demanding proof, and never treat them as news to you.`
-          : `The shared rumour ledger holds nothing that has reached you yet: you do not know the campaign's recent public events, and you must not reference, hint at or act on any of them.`,
-        `Speak only from what you know: who you are, this conversation, and the knowledge listed above. Never reveal or hint at anything from the DM reserve, a sealed matter, or an event not listed as known to you.`,
-        `Bookkeeping, kept by the engine alongside your reply: if this conversation itself settles a transfer (a sale agreed and paid, goods handed over, a gift given or received), report it in itemTransfers and coinChanges exactly as it happened in the conversation: itemTransfers for the goods, with the price as signed coin from the character's side carried on the transfer itself, and coinChanges only for coin that moved with no goods. If nothing changes hands, report empty arrays.`,
-        npcMemoryBlock,
-        talkMemLive ? "" : campaign.dmNotes ? `DM RESERVE, sealed, for world consistency only: never state, quote or hint at this directly, and never let this character reveal anything they could not plausibly know. If the player pushes toward a sealed truth, deflect in character, lie plausibly, or change the subject the way this person would: ${campaign.dmNotes}` : "",
-        `Recent chronicle, including this conversation so far:\n${recentForPrompt}`,
-        talkMemLive ? `${speaker} now says to you: ${fencePlayerText(args.message)}` : `${speaker} now says to you: "${args.message}"`,
-        `Reply only as ${npcName}, in character, speaking aloud. 1 to 3 short paragraphs of mostly direct speech, with at most a brief gesture or expression described in the third person. Stay fully in character: use their voice, knowledge, mood and disposition, remember what has already been said in this conversation, and react to what the player actually said, including questions, bargains, threats, jokes and lies. You may ask questions back, refuse, haggle, or end the conversation if that is what this person would do. Never narrate the wider scene, never speak or decide for the player character, never mention rules, dice, prompts or being an AI, and never use real-world place names, only the invented atlas names. If a dice check is genuinely needed for something the player attempts on you, you may say in character what would convince or stop you, but do not invent a roll result.`,
+        ...npcDialogueContextLines({
+          npcName,
+          day: campaign.dayCount,
+          timeOfDay: campaign.timeOfDay,
+          presentLocation: campaign.currentLocation,
+          ...talkContext,
+        }),
+        "Speak only from the knowledge supplied above, this exact conversation and the current message. If something is not supplied here, do not claim to know it, hint at it or act on it. An established state shown in the supplied evidence may change only gradually and with a visible cause in this conversation, with residual signs of the prior state still visible.",
+        "Bookkeeping, kept by the engine alongside your reply: if this conversation itself settles a transfer (a sale agreed and paid, goods handed over, a gift given or received), report it in itemTransfers and coinChanges exactly as it happened in the conversation: itemTransfers for the goods, with the price as signed coin from the character's side carried on the transfer itself, and coinChanges only for coin that moved with no goods. If nothing changes hands, report empty arrays.",
+        `${speaker} now says to you: ${fencePlayerText(args.message)}`,
+        `Reply only as ${npcName}, in character, speaking aloud. 1 to 3 short paragraphs of mostly direct speech, with at most a brief gesture or expression described in the third person. Remember what has already been said in this exact conversation, and react to what the player actually said, including questions, bargains, threats, jokes and lies. You may ask questions back, refuse, haggle, or end the conversation if that is what this person would do. Never narrate the wider scene, never speak or decide for the player character, and never mention rules, dice, prompts or being an AI. If a dice check is genuinely needed for something the player attempts on you, you may say in character what would convince or stop you, but do not invent a roll result.`,
       ].filter(Boolean).join("\n\n");
 
       const replySchema = z.object({

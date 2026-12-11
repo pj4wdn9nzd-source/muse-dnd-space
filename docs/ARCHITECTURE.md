@@ -7,7 +7,7 @@ How the D&D Campaign Space is structured, and how the pieces fit together. For t
 The Space is a TypeScript web artifact with three layers:
 
 - `client/`: a React single page app. It renders the Chronicle, the character sheet, the atlas, the turn menu, the rules section and settings, and it calls server actions for everything that changes state. It holds no campaign truth of its own.
-- `server/`: server actions in `server/src/actions.ts`, the database schema in `server/src/schema.ts`, the memory system in `server/src/memory.ts`, the SRD index in `server/src/srd.ts`, and the Open5e source list in `server/src/open5e.ts`.
+- `server/`: server actions in `server/src/actions.ts`, the database schema in `server/src/schema.ts`, the memory system in `server/src/memory.ts`, the pure memory eligibility and NPC dialogue policy in `server/src/memory-policy.ts` with synthetic tests in `server/tests/`, the SRD index in `server/src/srd.ts`, and the Open5e source list in `server/src/open5e.ts`.
 - `drizzle/`: ordered SQL migrations that build the database from nothing. A fresh import runs them in order; the schema in code and the migrations describe the same tables.
 
 State lives in the Space's own database (SQLite through Drizzle). Nothing about a campaign lives in the client bundle, in files, or in the model's context between turns. Every turn rebuilds its context from the database.
@@ -63,6 +63,11 @@ Four plates (Central Belt, Highlands, Isles, and the second isle), each a locked
 - A knowledge layer tracks assertions, exposures and beliefs per NPC, seeded from the rumour ledger: who could know what, where, and since when, with a deny beating an allow.
 - Answer time discipline (the Cora's Core additions): a type match rule for multi hop questions, a sequence sanity check against entry order, and a conflict rule where a later entry wins an unmarked conflict and the conflict is flagged. A supersession register records world fact changes, and a periodic skim checks beats for missing fields, missing visibility and broken pointers, logging its result even when clean.
 - A probe gate (300 plus probes, zero leaks required) guards promotion and can be re-run from `runMemoryGate`. Embeddings, a reranker and hop expansion were tested during development and rejected on measured results; the FTS5 spine is the final configuration on purpose.
+- Eligibility is derived at read time in `server/src/memory-policy.ts`, a pure module with no database or runtime imports, so the live readers and the synthetic tests use the same rules. A beat whose parent Chronicle entry is missing is quarantined, a beat whose parent is redacted is ineligible, and nothing is hardcoded by id or deleted. The SQL form of the rule sits inside the full text query, before rank and limit. Counts split stored, eligible, quarantined and redacted beats. Player character knowledge counts or answers only when it names a currently eligible beat. Ledger event assertions and unknown assertion types never supersede each other; only an explicitly single valued assertion can, and no current writer creates one. Memory status is a read and never starts maintenance.
+
+### NPC Talk
+
+Talk is not a scoped DM turn. The continuity pack is a DM audience function only, and `talkToNpc` never calls it. A Talk prompt may carry only the typed boundary in `npcDialogueContextLines`: name, observable day, time and present location, eligible public beats and beats scoped to that person, rumour ledger events checked as known to them, checked beliefs (theirs, with a non DM assertion and no deny exposure), the exact conversation (their own lines, and lines addressed to that exact person), and the current fenced player message. Description, disposition, status, role, commitments, quests, journey detail, campaign setting, party state and DM notes have no field to travel in. Optional context fails closed as one unit: any assembly error gives the empty context, never a partial context and never an unfiltered fallback to the recent Chronicle.
 
 ### Narration audio
 
