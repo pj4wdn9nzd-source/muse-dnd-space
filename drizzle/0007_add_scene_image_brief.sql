@@ -1,0 +1,1 @@
+ALTER TABLE scene_images ADD COLUMN brief TEXT NOT NULL DEFAULT '';
